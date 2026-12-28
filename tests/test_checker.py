@@ -1,0 +1,197 @@
+import json, sys, tempfile, unittest, zipfile
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from jlc_eda_checker.parser import load_project, parse_bom, parse_record_line, split_designators, classify_table
+from jlc_eda_checker.rules import run_rules, health_score
+from jlc_eda_checker.report import to_markdown, to_html, to_json
+from jlc_eda_checker.samples import materialize
+from jlc_eda_checker.mcp_server import handle
+from jlc_eda_checker.cli import main
+
+class TestParser(unittest.TestCase):
+    def test_record_line(self):
+        shell, payload = parse_record_line('{"type":"COMPONENT","id":"abc"}||{"designator":"R1"}|')
+        self.assertEqual(shell["type"], "COMPONENT")
+        self.assertEqual(payload["designator"], "R1")
+
+    def test_split_designators_range(self):
+        self.assertEqual(split_designators("R1-R3, C1;C2"),
+                         ["R1", "R2", "R3", "C1", "C2"])
+
+    def test_real_jlceda_bom_xlsx(self):
+        # Mirrors a real JLCEDA workspace BOM download (2026-12-16):
+        # .xlsx with shared strings, English headers, sparse empty cells,
+        # no Value column (Name carries it). CSV-only reading returned [].
+        shared = ["ID", "Name", "Designator", "Footprint", "Quantity",
+                  "Manufacturer Part", "Manufacturer", "Supplier",
+                  "Supplier Part", "LED", "D1,D2,D3,D4", "LED[0603]"]
+        ss = ('<?xml version="1.0"?><sst xmlns="http://schemas.openxmlformats.org/'
+              'spreadsheetml/2006/main">'
+              + "".join(f"<si><t>{s}</t></si>" for s in shared) + "</sst>")
+        sheet = ('<?xml version="1.0"?><worksheet xmlns="http://schemas.'
+                 'openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+                 '<row r="1">' + "".join(
+                     f'<c r="{chr(65+i)}1" t="s"><v>{i}</v></c>' for i in range(9))
+                 + '</row><row r="2"><c r="A2"><v>1</v></c>'
+                 '<c r="B2" t="s"><v>9</v></c><c r="C2" t="s"><v>10</v></c>'
+                 '<c r="D2" t="s"><v>11</v></c><c r="E2"><v>4</v></c>'
+                 '<c r="F2"/><c r="G2"/><c r="H2"/><c r="I2"/></row>'
+                 '</sheetData></worksheet>')
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "BOM_LED.xlsx"
+            with zipfile.ZipFile(p, "w") as z:
+                z.writestr("xl/sharedStrings.xml", ss)
+                z.writestr("xl/worksheets/sheet1.xml", sheet)
+            rows = parse_bom(p)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0].designators, ["D1", "D2", "D3", "D4"])
+        self.assertEqual(rows[0].quantity, 4)
+        self.assertEqual(rows[0].footprint, "LED[0603]")
+        self.assertEqual(rows[0].value, "LED")
+
+    def test_library_docs_skipped(self):
+        with tempfile.TemporaryDirectory() as td:
+            proj = materialize("case1-clean", Path(td))
+            p = load_project(proj)
+            self.assertEqual(len(p.components), 8)  # sch+pcb merged, not 16
+            self.assertEqual(len(p.nets), 5)
+
+
+    def test_real_eprj3_record_shapes(self):
+        # Mirrors a real TI单面 .eprj3 export (2026-12-16): title-block
+        # and netport symbols are COMPONENT records with partId pid<hex>
+        # and no designator; real parts carry partId "<MPN>.1"; some
+        # placed parts have a Device ATTR but no Footprint ATTR; NET
+        # names and PAD_NET endpoints live in the shell id, not payload.
+        sch = "\n".join([
+            '{"type":"DOCHEAD","id":"h"}||{"docType":"SCH_PAGE"}|',
+            '{"type":"COMPONENT","id":"e1"}||{"partId":"pidabc","x":0,"y":0}|',
+            '{"type":"ATTR","id":"a1"}||{"parentId":"e1","key":"Page Size","value":"A4"}|',
+            '{"type":"COMPONENT","id":"e2"}||{"partId":"piddef","x":10,"y":0}|',
+            '{"type":"ATTR","id":"a2"}||{"parentId":"e2","key":"Relevance","value":"[]"}|',
+            '{"type":"COMPONENT","id":"e3"}||{"partId":"TPS61099YFFR.1","x":20,"y":0}|',
+            '{"type":"ATTR","id":"a3"}||{"parentId":"e3","key":"Designator","value":"U1"}|',
+            '{"type":"ATTR","id":"a4"}||{"parentId":"e3","key":"Device","value":"devuuid1"}|',
+            '{"type":"COMPONENT","id":"e4"}||{"partId":"CL05A106MQ5NUNC.1","x":30,"y":0}|',
+            '{"type":"ATTR","id":"a5"}||{"parentId":"e4","key":"Designator","value":"C1"}|',
+            '{"type":"ATTR","id":"a6"}||{"parentId":"e4","key":"Device","value":"devuuid2"}|',
+        ])
+        pcb = "\n".join([
+            '{"type":"DOCHEAD","id":"h"}||{"docType":"PCB"}|',
+            '{"type":"NET","id":"[\\"NET\\",\\"GND\\"]"}||{"retLine":true}|',
+            '{"type":"COMPONENT","id":"e0"}||{"x":100,"y":-100,"angle":0}|',
+            '{"type":"PAD_NET","id":"[\\"PAD_NET\\",\\"e0\\",\\"1\\",\\"p1\\"]"}||{"padNet":"GND"}|',
+            '{"type":"ATTR","id":"b1"}||{"parentId":"e0","key":"Designator","value":"U1"}|',
+            '{"type":"ATTR","id":"b2"}||{"parentId":"e0","key":"Device","value":"devuuid1"}|',
+            '{"type":"COMPONENT","id":"e9"}||{"x":200,"y":-100,"angle":0}|',
+            '{"type":"PAD_NET","id":"[\\"PAD_NET\\",\\"e9\\",\\"2\\",\\"p2\\"]"}||{"padNet":"GND"}|',
+            '{"type":"ATTR","id":"b3"}||{"parentId":"e9","key":"Designator","value":"C1"}|',
+            '{"type":"ATTR","id":"b4"}||{"parentId":"e9","key":"Device","value":"devuuid2"}|',
+        ])
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "proj"
+            (root / "sch").mkdir(parents=True)
+            (root / "pcb").mkdir(parents=True)
+            (root / "sch" / "P1.esch2").write_text(sch)
+            (root / "pcb" / "PCB1.epcb2").write_text(pcb)
+            p = load_project(root)
+        self.assertEqual([c.designator for c in p.components], ["U1", "C1"])
+        self.assertEqual(p.components[0].mpn, "TPS61099YFFR")
+        self.assertTrue(all(c.footprint for c in p.components))
+        self.assertEqual([n.name for n in p.nets], ["GND"])
+        self.assertEqual(sorted(p.nets[0].endpoints), ["C1.2", "U1.1"])
+        self.assertEqual(run_rules(p), [])
+
+    def test_zip_intake_renamed_tables(self):
+        # How a real user hands it over: one zip, .eprj3 folder inside,
+        # BOM/coordinate exports under client-chosen names that contain
+        # neither "bom" nor "pnp"/"坐标". Header classification must
+        # still find both, or the BOM/PnP rules silently never run.
+        with tempfile.TemporaryDirectory() as td:
+            proj = materialize("case1-clean", Path(td) / "src")
+            archive = Path(td) / "TI单面.zip"
+            with zipfile.ZipFile(archive, "w") as z:
+                for f in sorted(proj.rglob("*")):
+                    if not f.is_file():
+                        continue
+                    rel = f.relative_to(proj)
+                    if f.name == "bom.csv":
+                        rel = Path("物料清单.csv")
+                    elif f.name == "pnp.csv":
+                        rel = Path("CPL.csv")
+                    z.write(f, Path("TI单面") / rel)
+            p = load_project(archive)
+            self.assertEqual(p.name, "TI单面")
+            self.assertTrue(p.bom, "BOM not discovered in zip")
+            self.assertTrue(p.pnp, "coordinate file not discovered in zip")
+            self.assertEqual(run_rules(p), [])
+            self.assertEqual(classify_table(proj / "bom.csv"), "bom")
+            self.assertEqual(classify_table(proj / "pnp.csv"), "pnp")
+
+class TestCases(unittest.TestCase):
+    def _run(self, case):
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        p = load_project(materialize(case, Path(td.name)))
+        return p, run_rules(p)
+
+    def test_case1_clean_passes(self):
+        p, findings = self._run("case1-clean")
+        self.assertEqual(findings, [])
+        self.assertEqual(health_score(findings), 100)
+
+    def test_case2_faulty_rules(self):
+        p, findings = self._run("case2-faulty")
+        ids = {x.rule_id for x in findings}
+        self.assertTrue({"R01", "R02", "R03", "R04", "R05", "R06", "R07", "R08", "R09"} <= ids)
+        r01 = next(x for x in findings if x.rule_id == "R01")
+        self.assertEqual(r01.evidence["duplicates"], {"R2": 2})
+        r04 = next(x for x in findings if x.rule_id == "R04")
+        self.assertEqual(r04.evidence["count"], 2)
+        self.assertLess(health_score(findings), 50)
+
+    def test_case3_mismatch(self):
+        p, findings = self._run("case3-mismatch")
+        ids = {x.rule_id for x in findings}
+        self.assertTrue({"R05", "R06", "R07"} <= ids)
+        self.assertNotIn("R01", ids)
+
+    def test_reports(self):
+        p, findings = self._run("case2-faulty")
+        self.assertIn("R01", to_markdown(p, findings))
+        self.assertIn("<table>", to_html(p, findings))
+        data = json.loads(to_json(p, findings))
+        self.assertEqual(data["verdict"], "NEEDS_FIXES")
+        self.assertTrue(all("evidence" in x for x in data["findings"]))
+
+    def test_boards_stock(self):
+        p, _ = self._run("case1-clean")
+        findings = run_rules(p, boards=100000)
+        self.assertIn("R08", {x.rule_id for x in findings})
+
+class TestMcpAndCli(unittest.TestCase):
+    def test_mcp_initialize_and_tools(self):
+        r = handle({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+        self.assertEqual(r["result"]["serverInfo"]["name"], "jlc-eda-checker")
+        r = handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+        names = [t["name"] for t in r["result"]["tools"]]
+        self.assertEqual(names, ["check_project", "demo_check", "list_rules"])
+        r = handle({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                    "params": {"name": "demo_check", "arguments": {"case": "case1-clean"}}})
+        out = json.loads(r["result"]["content"][0]["text"])
+        self.assertEqual(out["health_score"], 100)
+
+    def test_cli_demo_and_rules(self):
+        self.assertEqual(main(["demo", "--case", "case1-clean", "--format", "json"]), 0)
+        self.assertEqual(main(["rules"]), 0)
+        self.assertEqual(main(["doctor"]), 0)
+
+    def test_cli_check_exit_code(self):
+        with tempfile.TemporaryDirectory() as td:
+            proj = materialize("case2-faulty", Path(td))
+            self.assertEqual(main(["check", str(proj), "--format", "json"]), 2)
+            proj1 = materialize("case1-clean", Path(td))
+            self.assertEqual(main(["check", str(proj1), "--format", "json"]), 0)
+
+if __name__ == "__main__":
+    unittest.main()
