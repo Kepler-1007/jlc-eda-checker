@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "jlc-eda-checker"
+version = "0.1.0"
+description = "Offline EDA project preflight checker (CLI + MCP) for JLCEDA/EasyEDA Pro .eprj3 projects"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+dependencies = []
+
+[project.scripts]
+jlc-eda-checker = "jlc_eda_checker.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
