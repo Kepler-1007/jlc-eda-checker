@@ -1,0 +1,27 @@
+{"type": "DOCHEAD"}||{"docType": "SYMBOL", "uuid": "sheet"}|
+{"type": "DOCHEAD"}||{"docType": "SCH_PAGE", "uuid": "page1"}|
+{"type": "COMPONENT", "id": "0000000000000001"}||{"designator": "U1", "value": "STM32F405", "footprint": "LQFP-64", "mpn": "STM32F405RGT6", "supplierPart": "C000001"}|
+{"type": "COMPONENT", "id": "0000000000000002"}||{"designator": "U2", "value": "MPU-6050", "footprint": "QFN-24", "mpn": "MPU-6050", "supplierPart": "C000002"}|
+{"type": "COMPONENT", "id": "0000000000000003"}||{"designator": "U3", "value": "AMS1117-3.3", "footprint": "SOT-223", "mpn": "AMS1117-3.3", "supplierPart": "C000003"}|
+{"type": "COMPONENT", "id": "0000000000000004"}||{"designator": "R1", "value": "10k", "footprint": "R0603", "mpn": "RC0603-10K", "supplierPart": "C000004"}|
+{"type": "COMPONENT", "id": "0000000000000005"}||{"designator": "R2", "value": "10k", "footprint": "R0603", "mpn": "RC0603-10K", "supplierPart": "C000004"}|
+{"type": "COMPONENT", "id": "0000000000000006"}||{"designator": "C1", "value": "100nF", "footprint": "C0603", "mpn": "CC0603-100N", "supplierPart": "C000005"}|
+{"type": "COMPONENT", "id": "0000000000000007"}||{"designator": "C2", "value": "10uF", "footprint": "C0805", "mpn": "CC0805-10U", "supplierPart": "C000006"}|
+{"type": "COMPONENT", "id": "0000000000000008"}||{"designator": "J1", "value": "USB-C", "footprint": "USB-C-16P", "mpn": "TYPE-C-16P", "supplierPart": "C000007"}|
+{"type": "PAD_NET"}||{"net": "3V3", "designator": "U3", "pin": "2"}|
+{"type": "PAD_NET"}||{"net": "3V3", "designator": "U1", "pin": "1"}|
+{"type": "PAD_NET"}||{"net": "3V3", "designator": "C1", "pin": "1"}|
+{"type": "PAD_NET"}||{"net": "3V3", "designator": "C2", "pin": "1"}|
+{"type": "PAD_NET"}||{"net": "GND", "designator": "U3", "pin": "1"}|
+{"type": "PAD_NET"}||{"net": "GND", "designator": "U1", "pin": "2"}|
+{"type": "PAD_NET"}||{"net": "GND", "designator": "C1", "pin": "2"}|
+{"type": "PAD_NET"}||{"net": "GND", "designator": "C2", "pin": "2"}|
+{"type": "PAD_NET"}||{"net": "GND", "designator": "J1", "pin": "1"}|
+{"type": "PAD_NET"}||{"net": "I2C_SDA", "designator": "U1", "pin": "10"}|
+{"type": "PAD_NET"}||{"net": "I2C_SDA", "designator": "U2", "pin": "24"}|
+{"type": "PAD_NET"}||{"net": "I2C_SDA", "designator": "R1", "pin": "1"}|
+{"type": "PAD_NET"}||{"net": "I2C_SCL", "designator": "U1", "pin": "11"}|
+{"type": "PAD_NET"}||{"net": "I2C_SCL", "designator": "U2", "pin": "23"}|
+{"type": "PAD_NET"}||{"net": "I2C_SCL", "designator": "R2", "pin": "1"}|
+{"type": "PAD_NET"}||{"net": "VBUS", "designator": "J1", "pin": "2"}|
+{"type": "PAD_NET"}||{"net": "VBUS", "designator": "U3", "pin": "3"}|
