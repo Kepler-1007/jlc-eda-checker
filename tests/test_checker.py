@@ -7,6 +7,7 @@ from jlc_eda_checker.report import to_markdown, to_html, to_json
 from jlc_eda_checker.samples import materialize
 from jlc_eda_checker.mcp_server import handle
 from jlc_eda_checker.cli import main
+from jlc_eda_checker.model import Component, Project
 
 class TestParser(unittest.TestCase):
     def test_record_line(self):
@@ -163,6 +164,29 @@ class TestCases(unittest.TestCase):
         data = json.loads(to_json(p, findings))
         self.assertEqual(data["verdict"], "NEEDS_FIXES")
         self.assertTrue(all("evidence" in x for x in data["findings"]))
+
+    def test_pnp_duplicate_designator_and_double_sided_xy(self):
+        def comp(des, x, y, layer):
+            return Component(designator=des, value="10k", footprint="R0603",
+                             x=x, y=y, layer=layer)
+        # R1 twice in the coordinate file is an error; R2/R3 sharing XY on
+        # opposite sides is legitimate double-sided assembly, not overlap.
+        p = Project(components=[comp("R1", 0, 0, "Top"), comp("R2", 0, 0, "Top"),
+                                comp("R3", 0, 0, "Bottom")],
+                    pnp=[comp("R1", 10, 10, "Top"), comp("R1", 20, 10, "Top"),
+                         comp("R2", 30, 30, "Top"), comp("R3", 30, 30, "Bottom")])
+        findings = run_rules(p)
+        dup = [x for x in findings if "Duplicate designators in PnP" in x.title]
+        self.assertEqual(len(dup), 1)
+        self.assertEqual(dup[0].severity, "error")
+        self.assertEqual(dup[0].evidence["duplicates"], {"R1": 2})
+        self.assertFalse(any("Duplicate placement" in x.title for x in findings))
+        # Same side, same XY still warns.
+        p.pnp[3] = comp("R3", 30, 30, "Top")
+        findings = run_rules(p)
+        overlap = [x for x in findings if "Duplicate placement" in x.title]
+        self.assertEqual(len(overlap), 1)
+        self.assertEqual(overlap[0].evidence["coordinates"], {"30,30@top": 2})
 
     def test_boards_stock(self):
         p, _ = self._run("case1-clean")

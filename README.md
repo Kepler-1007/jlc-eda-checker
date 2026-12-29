@@ -57,7 +57,7 @@ PYTHONPATH=src python3 -m jlc_eda_checker rules
 | R04 | 单端/未连接网络 | error |
 | R05 | BOM 与工程位号不一致、位号跨行重复 | error |
 | R06 | BOM 数量 ≠ 位号数 | error |
-| R07 | 坐标文件与 BOM/工程不一致、坐标重叠/缺失 | error/warning |
+| R07 | 坐标文件与 BOM/工程不一致、位号重复、同面坐标重叠/缺失（双面同 XY 不误报） | error/warning |
 | R08 | 库存风险（BOM 含库存列时，按投板数核算） | warning |
 | R09 | 同料号不同封装 | warning |
 | R10 | Gerber 包完整性（铜层/钻孔/丝印/阻焊/板框） | warning |

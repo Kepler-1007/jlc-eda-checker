@@ -121,13 +121,34 @@ def run_rules(p: Project, boards: int = 1, stock_safety: float = 1.0) -> list[Fi
                               "pnp_rows": len(p.pnp), "reference_count": len(ref_set)},
                              "Re-export coordinates from the same PCB revision as the BOM.",
                              _refs(missing + extra)))
-        coords = Counter((round(c.x, 3), round(c.y, 3)) for c in p.pnp
-                         if c.x is not None and c.y is not None)
-        dup_xy = {f"{x},{y}": n for (x, y), n in coords.items() if n > 1}
+        dup_pnp = {d: n for d, n in Counter(c.designator for c in p.pnp
+                                            if c.designator).items() if n > 1}
+        if dup_pnp:
+            f.append(Finding("R07", "error",
+                             "Duplicate designators in PnP 坐标文件位号重复",
+                             {"duplicates": dup_pnp, "duplicate_count": len(dup_pnp),
+                              "pnp_rows": len(p.pnp)},
+                             "Each designator must appear once; duplicates make SMT "
+                             "placement ambiguous. Re-export the coordinate file.",
+                             _refs(sorted(dup_pnp))))
+        # Same XY on opposite sides is legitimate double-sided assembly,
+        # so coordinates only collide within the same layer.
+        def _side(layer: str) -> str:
+            s = layer.strip().lower()
+            if s in ("top", "t", "顶层", "正面"):
+                return "top"
+            if s in ("bottom", "b", "底层", "背面", "反面"):
+                return "bottom"
+            return s
+        coords = Counter((round(c.x, 3), round(c.y, 3), _side(c.layer))
+                         for c in p.pnp if c.x is not None and c.y is not None)
+        dup_xy = {f"{x},{y}@{side or 'unspecified'}": n
+                  for (x, y, side), n in coords.items() if n > 1}
         if dup_xy:
             f.append(Finding("R07", "warning", "Duplicate placement coordinates 坐标重叠",
                              {"coordinates": dup_xy, "count": len(dup_xy)},
-                             "Two parts at identical XY usually means a placement mistake."))
+                             "Two parts at identical XY on the same side usually "
+                             "means a placement mistake."))
         no_xy = [c.designator for c in p.pnp if c.x is None or c.y is None]
         if no_xy:
             f.append(Finding("R07", "warning", "PnP rows without coordinates 坐标缺失",
