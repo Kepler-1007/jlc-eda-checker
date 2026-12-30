@@ -7,7 +7,7 @@ from jlc_eda_checker.report import to_markdown, to_html, to_json
 from jlc_eda_checker.samples import materialize
 from jlc_eda_checker.mcp_server import handle
 from jlc_eda_checker.cli import main
-from jlc_eda_checker.model import Component, Project
+from jlc_eda_checker.model import BomRow, Component, Project
 
 class TestParser(unittest.TestCase):
     def test_record_line(self):
@@ -187,6 +187,34 @@ class TestCases(unittest.TestCase):
         overlap = [x for x in findings if "Duplicate placement" in x.title]
         self.assertEqual(len(overlap), 1)
         self.assertEqual(overlap[0].evidence["coordinates"], {"30,30@top": 2})
+
+    def test_bom_footprint_mismatch_r13(self):
+        def comp(des, fp):
+            return Component(designator=des, value="10k", footprint=fp,
+                             mpn="RC0603-10K", supplier_part="C000004")
+        # Stale BOM: right designators/quantities, wrong package for R1.
+        # R2 differs only by case/separator (naming variant, no alarm);
+        # C1's synthetic device: identity is not a package name, skipped.
+        p = Project(
+            components=[comp("R1", "R0603"), comp("R2", "R-0603"),
+                        comp("C1", "device:devuuid2")],
+            bom=[BomRow(designators=["R1"], quantity=1, footprint="R0805",
+                        supplier_part="C000004"),
+                 BomRow(designators=["R2"], quantity=1, footprint="r_0603",
+                        supplier_part="C000004"),
+                 BomRow(designators=["C1"], quantity=1, footprint="C0603",
+                        supplier_part="C000005")])
+        r13 = [x for x in run_rules(p) if x.rule_id == "R13"]
+        self.assertEqual(len(r13), 1)
+        self.assertEqual(r13[0].severity, "warning")
+        self.assertEqual(r13[0].evidence["count"], 1)
+        self.assertEqual(r13[0].evidence["mismatches"],
+                         [{"designator": "R1", "design_footprint": "R0603",
+                           "bom_footprint": "R0805"}])
+        self.assertEqual(r13[0].refs, ["R1"])
+        # Matching BOM footprint clears the finding.
+        p.bom[0].footprint = "R0603"
+        self.assertFalse([x for x in run_rules(p) if x.rule_id == "R13"])
 
     def test_boards_stock(self):
         p, _ = self._run("case1-clean")

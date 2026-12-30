@@ -19,6 +19,7 @@ RULES = [
     ("R10", "Gerber package completeness Gerber包完整性"),
     ("R11", "Unnamed-net ratio 未命名网络占比"),
     ("R12", "Designator sequence gaps 位号序号缺口"),
+    ("R13", "BOM footprint vs design footprint BOM封装与工程不一致"),
 ]
 
 def _refs(items, limit=20):
@@ -230,6 +231,40 @@ def run_rules(p: Project, boards: int = 1, stock_safety: float = 1.0) -> list[Fi
         f.append(Finding("R12", "info", "Designator sequence gaps 位号序号缺口",
                          {"gaps": gaps, "gap_count": sum(len(v) for v in gaps.values())},
                          "Gaps are harmless but often reveal deleted parts not synced to BOM."))
+
+    # R13 BOM footprint vs design footprint. A stale BOM can carry the
+    # right designators and quantities yet the wrong package (0603 vs
+    # 0805), which R05/R06 cannot see and SMT only finds at placement.
+    # Compare after folding case and separators so "R-0603" vs "R_0603"
+    # naming variants do not false-alarm; skip empty footprints (R02/R03
+    # cover those) and the parser's synthetic "device:<uuid>" identity,
+    # which is not a package name a BOM could ever match.
+    def _norm_fp(fp: str) -> str:
+        return re.sub(r"[\s\-_]+", "", fp.strip().upper())
+    design_fp = {}
+    for c in comps:
+        if c.designator and c.footprint \
+                and not c.footprint.startswith("device:"):
+            design_fp.setdefault(c.designator, c.footprint)
+    fp_mismatch = []
+    for r in p.bom:
+        if not r.footprint:
+            continue
+        for d in r.designators:
+            dfp = design_fp.get(d)
+            if dfp and _norm_fp(dfp) != _norm_fp(r.footprint):
+                fp_mismatch.append({"designator": d, "design_footprint": dfp,
+                                    "bom_footprint": r.footprint})
+    if fp_mismatch:
+        f.append(Finding("R13", "warning",
+                         "BOM footprint vs design footprint BOM封装与工程不一致",
+                         {"mismatches": fp_mismatch[:20],
+                          "count": len(fp_mismatch),
+                          "bom_rows": len(p.bom)},
+                         "Re-export the BOM from the current revision, or fix "
+                         "the package in the design; SMT will order/place "
+                         "the BOM package, not the design one.",
+                         _refs(m["designator"] for m in fp_mismatch)))
 
     order = {"error": 0, "warning": 1, "info": 2}
     return sorted(f, key=lambda x: (order[x.severity], x.rule_id))
