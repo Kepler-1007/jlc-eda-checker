@@ -242,6 +242,42 @@ class TestCases(unittest.TestCase):
                  comp("C1", 90, "Bottom"), comp("D1", -90, "bottom layer")]
         self.assertFalse([x for x in run_rules(p) if x.rule_id == "R14"])
 
+    def test_bom_part_number_mismatch_r15(self):
+        def comp(des, mpn, sp):
+            return Component(designator=des, value="x", footprint="R0603",
+                             mpn=mpn, supplier_part=sp)
+        # Stale BOM: designators/quantities/footprint all match, but R1
+        # still carries the old MPN and C1 the old supplier part. R2
+        # differs only by case/whitespace (no alarm); U1's BOM row has
+        # no MPN at all (R03's job, skipped here).
+        p = Project(
+            components=[comp("R1", "RC0603-10K", "C000004"),
+                        comp("R2", "RC0603-10K", "C000004"),
+                        comp("C1", "CC0603-100N", "C000005"),
+                        comp("U1", "AMS1117-3.3", "C000003")],
+            bom=[BomRow(designators=["R1"], quantity=1, footprint="R0603",
+                        mpn="RC0603-4K7", supplier_part="C000004"),
+                 BomRow(designators=["R2"], quantity=1, footprint="R0603",
+                        mpn=" rc0603-10k ", supplier_part="c000004"),
+                 BomRow(designators=["C1"], quantity=1, footprint="R0603",
+                        mpn="CC0603-100N", supplier_part="C999999"),
+                 BomRow(designators=["U1"], quantity=1, footprint="R0603",
+                        mpn="", supplier_part="C000003")])
+        r15 = [x for x in run_rules(p) if x.rule_id == "R15"]
+        self.assertEqual(len(r15), 1)
+        self.assertEqual(r15[0].severity, "warning")
+        self.assertEqual(r15[0].evidence["count"], 2)
+        self.assertEqual(r15[0].evidence["mismatches"], [
+            {"designator": "R1", "field": "mpn",
+             "design_value": "RC0603-10K", "bom_value": "RC0603-4K7"},
+            {"designator": "C1", "field": "supplier_part",
+             "design_value": "C000005", "bom_value": "C999999"}])
+        self.assertEqual(r15[0].refs, ["R1", "C1"])
+        # A re-exported BOM matching the design clears the finding.
+        p.bom[0].mpn = "RC0603-10K"
+        p.bom[2].supplier_part = "C000005"
+        self.assertFalse([x for x in run_rules(p) if x.rule_id == "R15"])
+
     def test_boards_stock(self):
         p, _ = self._run("case1-clean")
         findings = run_rules(p, boards=100000)

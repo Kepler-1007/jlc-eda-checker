@@ -21,6 +21,7 @@ RULES = [
     ("R12", "Designator sequence gaps 位号序号缺口"),
     ("R13", "BOM footprint vs design footprint BOM封装与工程不一致"),
     ("R14", "PnP rotation / layer sanity 坐标文件旋转角与层别"),
+    ("R15", "BOM part number vs design BOM料号与工程型号不一致"),
 ]
 
 def _refs(items, limit=20):
@@ -297,6 +298,45 @@ def run_rules(p: Project, boards: int = 1, stock_safety: float = 1.0) -> list[Fi
                              "a guess, especially for polarized parts.",
                              _refs(no_rotation
                                    + [b["designator"] for b in bad_layer])))
+
+    # R15 BOM part number vs design. R13 catches a stale BOM carrying
+    # the wrong package; the same stale BOM can also carry the previous
+    # part (value/MPN changed in the schematic, BOM never re-exported)
+    # while designators, quantities and even footprint still match, so
+    # SMT would order and place the old part. Compare MPN and supplier
+    # part only when both sides carry one (R03 covers missing values),
+    # folding case and whitespace but NOT separators: "AMS1117-3.3" vs
+    # "AMS1117-5.0" or a suffix variant is a real part change.
+    def _norm_part(s: str) -> str:
+        return re.sub(r"\s+", "", s.strip().upper())
+    design_part = {}
+    for c in comps:
+        if c.designator:
+            design_part.setdefault(c.designator, c)
+    part_mismatch = []
+    for r in p.bom:
+        for d in r.designators:
+            dc = design_part.get(d)
+            if dc is None:
+                continue
+            for field_name, design_val, bom_val in (
+                    ("mpn", dc.mpn, r.mpn),
+                    ("supplier_part", dc.supplier_part, r.supplier_part)):
+                if design_val and bom_val \
+                        and _norm_part(design_val) != _norm_part(bom_val):
+                    part_mismatch.append(
+                        {"designator": d, "field": field_name,
+                         "design_value": design_val, "bom_value": bom_val})
+    if part_mismatch:
+        f.append(Finding("R15", "warning",
+                         "BOM part number vs design BOM料号与工程型号不一致",
+                         {"mismatches": part_mismatch[:20],
+                          "count": len(part_mismatch),
+                          "bom_rows": len(p.bom)},
+                         "Re-export the BOM from the current revision, or "
+                         "confirm the substitution is intentional; SMT "
+                         "orders the BOM part number, not the schematic one.",
+                         _refs(m["designator"] for m in part_mismatch)))
 
     order = {"error": 0, "warning": 1, "info": 2}
     return sorted(f, key=lambda x: (order[x.severity], x.rule_id))
