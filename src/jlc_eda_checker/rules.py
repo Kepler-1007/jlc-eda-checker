@@ -20,6 +20,7 @@ RULES = [
     ("R11", "Unnamed-net ratio 未命名网络占比"),
     ("R12", "Designator sequence gaps 位号序号缺口"),
     ("R13", "BOM footprint vs design footprint BOM封装与工程不一致"),
+    ("R14", "PnP rotation / layer sanity 坐标文件旋转角与层别"),
 ]
 
 def _refs(items, limit=20):
@@ -265,6 +266,37 @@ def run_rules(p: Project, boards: int = 1, stock_safety: float = 1.0) -> list[Fi
                          "the package in the design; SMT will order/place "
                          "the BOM package, not the design one.",
                          _refs(m["designator"] for m in fp_mismatch)))
+
+    # R14 PnP rotation / layer sanity. R07 checks that every designator
+    # is present once with coordinates, but a coordinate file exported
+    # without the rotation or layer columns still passes R07 while SMT
+    # would place polarized parts (diodes, ICs, connectors) at a guessed
+    # orientation or on the wrong side. Equivalent angles (-90 vs 270)
+    # are legitimate, so only a missing rotation and a missing or
+    # unrecognized layer value are flagged, never the angle itself.
+    if p.pnp:
+        known_layers = {"top", "bottom", "t", "b", "toplayer", "bottomlayer",
+                        "topside", "bottomside", "顶层", "底层", "正面",
+                        "背面", "反面"}
+        no_rotation = [c.designator for c in p.pnp if c.rotation is None]
+        bad_layer = [{"designator": c.designator, "layer": c.layer}
+                     for c in p.pnp
+                     if re.sub(r"[\s\-_]+", "", c.layer.strip().lower())
+                     not in known_layers]
+        if no_rotation or bad_layer:
+            f.append(Finding("R14", "warning",
+                             "PnP rotation/layer missing or unknown "
+                             "坐标文件旋转角缺失或层别不明",
+                             {"missing_rotation": _refs(no_rotation),
+                              "missing_rotation_count": len(no_rotation),
+                              "bad_layer": bad_layer[:20],
+                              "bad_layer_count": len(bad_layer),
+                              "pnp_rows": len(p.pnp)},
+                             "Re-export coordinates with rotation and layer "
+                             "columns; without them SMT orientation/side is "
+                             "a guess, especially for polarized parts.",
+                             _refs(no_rotation
+                                   + [b["designator"] for b in bad_layer])))
 
     order = {"error": 0, "warning": 1, "info": 2}
     return sorted(f, key=lambda x: (order[x.severity], x.rule_id))

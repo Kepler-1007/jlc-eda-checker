@@ -216,6 +216,32 @@ class TestCases(unittest.TestCase):
         p.bom[0].footprint = "R0603"
         self.assertFalse([x for x in run_rules(p) if x.rule_id == "R13"])
 
+    def test_pnp_rotation_layer_r14(self):
+        def comp(des, rotation, layer):
+            return Component(designator=des, value="10k", footprint="R0603",
+                             x=0, y=0, rotation=rotation, layer=layer)
+        # R1 complete; R2 exported without rotation; C1 without layer;
+        # D1 carries an unrecognized layer value. D1's -90 rotation is a
+        # legitimate equivalent angle and must not be flagged by itself.
+        p = Project(
+            components=[comp(d, 0, "Top") for d in ("R1", "R2", "C1", "D1")],
+            pnp=[comp("R1", 0, "Top"), comp("R2", None, "Top"),
+                 comp("C1", 90, ""), comp("D1", -90, "Middle")])
+        r14 = [x for x in run_rules(p) if x.rule_id == "R14"]
+        self.assertEqual(len(r14), 1)
+        self.assertEqual(r14[0].severity, "warning")
+        self.assertEqual(r14[0].evidence["missing_rotation"], ["R2"])
+        self.assertEqual(r14[0].evidence["missing_rotation_count"], 1)
+        self.assertEqual(r14[0].evidence["bad_layer"],
+                         [{"designator": "C1", "layer": ""},
+                          {"designator": "D1", "layer": "Middle"}])
+        self.assertEqual(r14[0].evidence["bad_layer_count"], 2)
+        self.assertEqual(r14[0].refs, ["R2", "C1", "D1"])
+        # A complete coordinate export clears the finding.
+        p.pnp = [comp("R1", 0, "Top"), comp("R2", 180, "顶层"),
+                 comp("C1", 90, "Bottom"), comp("D1", -90, "bottom layer")]
+        self.assertFalse([x for x in run_rules(p) if x.rule_id == "R14"])
+
     def test_boards_stock(self):
         p, _ = self._run("case1-clean")
         findings = run_rules(p, boards=100000)
