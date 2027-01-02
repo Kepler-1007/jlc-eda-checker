@@ -16,7 +16,7 @@
 BOM 还是旧版、坐标文件漏器件、位号重复、封装没填、网络只连了一端。
 嘉立创EDA专业版的 `.eprj3` 是文件夹化工程（`sch/*.esch2`、`pcb/*.epcb2`
 均为 `{"type":...}||{payload}|` 行记录），天然适合脚本与 Git。本工具直接
-解析工程目录 + BOM/坐标 CSV/XLSX，在本地离线跑 15 条确定性规则，每条结论都带
+解析工程目录 + BOM/坐标 CSV/XLSX，在本地离线跑 16 条确定性规则，每条结论都带
 **可核验的证据数值**（涉及哪些位号、差多少、占比多少），并给出健康分与
 修复建议；同时提供 MCP 接口，让 AI Agent 能把预检作为工具调用、再基于
 结构化证据解释风险——规则负责判定，模型负责解释，不让模型猜。
@@ -47,7 +47,7 @@ PYTHONPATH=src python3 -m jlc_eda_checker rules
 
 也可 `pip install .` 后使用 `jlc-eda-checker` 命令。
 
-## 检查规则（15 条）
+## 检查规则（16 条）
 
 | ID | 规则 | 级别 |
 |---|---|---|
@@ -66,6 +66,7 @@ PYTHONPATH=src python3 -m jlc_eda_checker rules
 | R13 | BOM 封装与工程封装不一致（旧版 BOM 如 0603/0805 对不上，大小写/分隔符差异不误报） | warning |
 | R14 | 坐标文件旋转角缺失或层别不明（-90° 等等效角度不误报） | warning |
 | R15 | BOM 料号（MPN/供应商料号）与工程型号不一致（旧版 BOM 换料未同步，大小写/空格差异不误报） | warning |
+| R16 | 不贴（DNP）器件仍在 BOM/坐标文件中（DNP/不贴/Add into BOM=false 标记与导出不一致，DNP=false 不误报） | warning |
 
 健康分：100 − 15×error − 5×warning − 1×info（下限 0）。
 
@@ -81,7 +82,7 @@ PYTHONPATH=src python3 -m jlc_eda_checker rules
 | case3-mismatch | 工程正常但 BOM/坐标是旧版本 | NEEDS_FIXES，命中 R05/R06/R07 |
 
 ```bash
-PYTHONPATH=src python3 -m unittest discover -s tests -v   # 18 tests
+PYTHONPATH=src python3 -m unittest discover -s tests -v   # 19 tests
 ```
 
 ## 与嘉立创EDA的接入方式

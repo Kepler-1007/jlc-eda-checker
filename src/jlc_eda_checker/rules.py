@@ -22,6 +22,7 @@ RULES = [
     ("R13", "BOM footprint vs design footprint BOM封装与工程不一致"),
     ("R14", "PnP rotation / layer sanity 坐标文件旋转角与层别"),
     ("R15", "BOM part number vs design BOM料号与工程型号不一致"),
+    ("R16", "DNP part still in BOM/PnP 不贴器件仍在BOM/坐标文件中"),
 ]
 
 def _refs(items, limit=20):
@@ -337,6 +338,58 @@ def run_rules(p: Project, boards: int = 1, stock_safety: float = 1.0) -> list[Fi
                          "confirm the substitution is intentional; SMT "
                          "orders the BOM part number, not the schematic one.",
                          _refs(m["designator"] for m in part_mismatch)))
+
+    # R16 DNP part still in BOM/PnP. A part marked do-not-populate in
+    # the design (DNP / 不贴 / excluded from BOM) is a deliberate
+    # no-fit: it may sit in the schematic and on the PCB, but it must
+    # not reach the BOM or the coordinate file, or SMT will order and
+    # place a part the design says to leave off (a classic debug /
+    # variant mistake). Markers are read defensively from component
+    # attrs (payload keys and ATTR records, English + Chinese aliases);
+    # an explicit false value ("DNP=false", "Add into BOM=yes") is
+    # not a no-fit. DNP alone is legitimate, so only flag a marked
+    # part that still appears in the BOM and/or PnP export.
+    def _norm_key(k: str) -> str:
+        return re.sub(r"[^0-9a-z\u4e00-\u9fff]", "", str(k).lower())
+    dnp_keys = {"dnp", "donotpopulate", "donotplace", "donotfit",
+                "excludefrombom", "excludedfrombom",
+                "excludefromassembly", "不贴", "不装配", "不焊接"}
+    bom_include_keys = {"addintobom", "includeinbom", "inbom",
+                        "加入bom", "进bom"}
+    truthy = {"true", "yes", "y", "1", "是", "dnp", "不贴"}
+    falsy = {"false", "no", "n", "0", "否", ""}
+    bom_des_set = {d for r in p.bom for d in r.designators}
+    pnp_des_set = {c.designator for c in p.pnp if c.designator}
+    dnp_hits = []
+    seen_dnp = set()
+    for c in comps:
+        if not c.designator or c.designator in seen_dnp:
+            continue
+        marker = ""
+        for k, v in (c.attrs or {}).items():
+            nk, nv = _norm_key(k), str(v).strip().lower()
+            if nk in dnp_keys and nv in truthy:
+                marker = f"{k}={v}"
+                break
+            if nk in bom_include_keys and nv in falsy and nv != "":
+                marker = f"{k}={v}"
+                break
+        if marker and (c.designator in bom_des_set
+                       or c.designator in pnp_des_set):
+            seen_dnp.add(c.designator)
+            dnp_hits.append({"designator": c.designator, "marker": marker,
+                             "in_bom": c.designator in bom_des_set,
+                             "in_pnp": c.designator in pnp_des_set})
+    if dnp_hits:
+        f.append(Finding("R16", "warning",
+                         "DNP part still in BOM/PnP "
+                         "不贴器件仍在BOM/坐标文件中",
+                         {"parts": dnp_hits[:20], "count": len(dnp_hits),
+                          "bom_rows": len(p.bom), "pnp_rows": len(p.pnp)},
+                         "Remove the no-fit parts from the BOM/coordinate "
+                         "export, or clear the DNP marker if they should "
+                         "be fitted; SMT places whatever the BOM/PnP says.",
+                         _refs(h["designator"] for h in dnp_hits)))
 
     order = {"error": 0, "warning": 1, "info": 2}
     return sorted(f, key=lambda x: (order[x.severity], x.rule_id))

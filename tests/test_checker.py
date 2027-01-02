@@ -278,6 +278,42 @@ class TestCases(unittest.TestCase):
         p.bom[2].supplier_part = "C000005"
         self.assertFalse([x for x in run_rules(p) if x.rule_id == "R15"])
 
+    def test_dnp_still_in_bom_pnp_r16(self):
+        def comp(des, attrs):
+            return Component(designator=des, value="10k", footprint="R0603",
+                             mpn="RC0603-10K", supplier_part="C000004",
+                             attrs=attrs)
+        # R1 marked DNP yet in BOM+PnP; R2 excluded from BOM yet in the
+        # BOM; C1 marked 不贴 yet in PnP. R3's DNP=false and R4's DNP
+        # part absent from both exports are legitimate, no alarm.
+        p = Project(
+            components=[comp("R1", {"DNP": "true"}),
+                        comp("R2", {"Add into BOM": "false"}),
+                        comp("C1", {"不贴": "是"}),
+                        comp("R3", {"DNP": "false"}),
+                        comp("R4", {"Do Not Populate": "yes"})],
+            bom=[BomRow(designators=[d], quantity=1, footprint="R0603",
+                        mpn="RC0603-10K", supplier_part="C000004")
+                 for d in ("R1", "R2", "R3")],
+            pnp=[Component(designator=d, x=0, y=0, rotation=0, layer="Top")
+                 for d in ("R1", "C1", "R3")])
+        r16 = [x for x in run_rules(p) if x.rule_id == "R16"]
+        self.assertEqual(len(r16), 1)
+        self.assertEqual(r16[0].severity, "warning")
+        self.assertEqual(r16[0].evidence["count"], 3)
+        self.assertEqual(r16[0].evidence["parts"], [
+            {"designator": "R1", "marker": "DNP=true",
+             "in_bom": True, "in_pnp": True},
+            {"designator": "R2", "marker": "Add into BOM=false",
+             "in_bom": True, "in_pnp": False},
+            {"designator": "C1", "marker": "不贴=是",
+             "in_bom": False, "in_pnp": True}])
+        self.assertEqual(r16[0].refs, ["R1", "R2", "C1"])
+        # Removing the no-fit parts from the exports clears the finding.
+        p.bom = [r for r in p.bom if r.designators == ["R3"]]
+        p.pnp = [c for c in p.pnp if c.designator == "R3"]
+        self.assertFalse([x for x in run_rules(p) if x.rule_id == "R16"])
+
     def test_boards_stock(self):
         p, _ = self._run("case1-clean")
         findings = run_rules(p, boards=100000)
